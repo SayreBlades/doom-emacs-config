@@ -53,26 +53,13 @@
   (setq org-modern-fold-stars
         '(("▶" . "▼") ("▷" . "▽") ("▸" . "▾") ("▹" . "▿") ("▸" . "▾"))))
 
-;; ob-mermaid — org-babel execution for mermaid diagrams
-;; Requires: npm install -g @mermaid-js/mermaid-cli (provides mmdc)
+;; General Org preferences are independent of the personal diagrams module.
 (after! org
-  (require 'ob-mermaid)
-  (setq ob-mermaid-cli-path "/opt/homebrew/bin/mmdc")
   ;; Disable org-element cache — avoids intermittent parser errors
   ;; (wrong-type-argument integer-or-marker-p nil) on large files.
   (setq org-element-use-cache nil)
-
   ;; Show inline images by default when opening org files.
-  (setq org-startup-with-inline-images t)
-
-  ;; Auto-fold plantuml and mermaid source blocks on file open.
-  (defun +org/fold-diagram-src-blocks ()
-    "Fold all plantuml/mermaid src blocks in the current buffer."
-    (org-babel-map-src-blocks nil
-      (let ((lang (org-element-property :language (org-element-at-point))))
-        (when (member lang '("plantuml" "mermaid"))
-          (org-hide-block-toggle t)))))
-  (add-hook 'org-mode-hook #'+org/fold-diagram-src-blocks 'append))
+  (setq org-startup-with-inline-images t))
 
 
 ;; Whenever you reconfigure a package, make sure to wrap your config in an
@@ -118,6 +105,9 @@
  ns-command-modifier 'control    ; Command key → Control
  ;; ns-control-modifier 'meta   ; Uncomment to make Control key → Meta
  )
+
+;; Allow Cmd+V / Ctrl+V (including Handy's paste) in Evil Insert mode.
+(map! :i "C-v" #'clipboard-yank)
 
 ;; kill evil snipe mode
 (remove-hook 'doom-first-input-hook #'evil-snipe-mode)
@@ -311,12 +301,6 @@ target window, following the cursor into it like the old behavior."
 ;; Bind S-RET globally to this function.
 (map! "S-<return>" #'+my/find-file-at-point-other-window)
 
-;; vterm captures all keys; re-bind S-RET there too.
-(after! vterm
-  (map! :map vterm-mode-map
-        "S-<return>" #'+my/find-file-at-point-other-window))
-
-
 ;; dired-mode configs
 ;;
 ;; turn off dired-omit-mode by default, to display '.' and '..' files
@@ -335,54 +319,83 @@ target window, following the cursor into it like the old behavior."
 ;; turn off the "really quit emacs" prompt when closing emacs
 (setq confirm-kill-emacs nil)
 
-;; Full-window file/buffer switching ------------------------------------------
+;; remove compile output from popups (SPC c c) -> use full window instead
 ;;
-;; Two mechanisms: (1) vertico-multiform shows the find-file / buffer-switch
-;; pickers in the selected window (ivy-style) instead of the minibuffer
-;; strip at the bottom; (2) `switch-to-buffer' advice makes the chosen
-;; buffer land like find-file, in a full window -- never a popup side
-;; window, never a dedicated helper window (e.g. pilish's input window).
-;;
-;; Do NOT wrap the popup parts in `(after! popup ...)': this Doom version
-;; never provides the `popup' feature, so `after! popup' blocks silently
-;; never run.  config.el loads after all module configs, so top-level is
-;; correct (and `set-popup-rule!' entries take precedence over Doom's).
+;; NOTE: deliberately NOT wrapped in `(after! popup ...)'.  In this Doom
+;; version (doom+ / v3 core) the :ui popup module is `doom-load'ed as a plain
+;; file and never `(provide 'popup)'s, so an `after! popup' block silently
+;; never runs -- these :ignore rules were dead code until now.  $DOOMDIR's
+;; config.el is loaded after all module configs, so top-level calls land
+;; after the popup module's own rules (and take precedence, since
+;; `set-popup-rule!' pushes to the front of `+popup--display-buffer-alist').
 (when (modulep! :ui popup)
-  ;; compilation / vterm / plantuml: full windows, never popups (SPC c c)
-  (set-popup-rule! "^\\*compilation\\*" :ignore t)
-  (set-popup-rule! "^\\*vterm\\*" :ignore t)
-  (set-popup-rule! "^\\*PLANTUML" :ignore t)
+  (set-popup-rule! "^\\*compilation\\*" :ignore t))
 
-  (defun my/switch-to-buffer-no-popup-a (fn &rest args)
-    "Make `switch-to-buffer' land its buffer in a full, regular window.
-If switching from a dedicated helper window, first select the largest
-regular window.  Popup rules are neutralized for the duration (same
-trick as `+popup/raise'), and any lingering buffer-local
-`+popup-buffer-mode' (hidden modeline, q/C-g closes) is turned off."
-    (when (and (not (window-minibuffer-p))
-               (window-dedicated-p (selected-window)))
-      (when-let* ((better (cl-find-if
-                           (lambda (w) (not (or (window-dedicated-p w)
-                                               (window-minibuffer-p w))))
-                           (cl-sort (window-list (selected-frame))
-                                    #'> :key (lambda (w) (* (window-total-width w)
-                                                            (window-total-height w)))))))
-        (select-window better)))
-    (let (display-buffer-alist)
-      (apply fn args))
-    (when (and (bound-and-true-p +popup-buffer-mode)
-               (not (+popup-window-p)))
-      (+popup-buffer-mode -1)))
+;; switch-to-buffer / persp-switch-to-buffer (SPC < and SPC ,): never popups.
+;; The chosen buffer should behave like find-file: take over the current
+;; window.  Two things defeat that:
+;;   1. A popup rule matching the buffer's name captures it into a side
+;;      window via the display-buffer machinery.
+;;   2. A buffer last seen in a popup still carries buffer-local
+;;      `+popup-buffer-mode' (hidden modeline, q/C-g close it), so it keeps
+;;      "popup mode" even in a normal window.
+;; Voiding `display-buffer-alist' for the duration is the same trick
+;; `+popup/raise' uses; advising `switch-to-buffer' alone covers both
+;; commands because `persp-switch-to-buffer' calls it internally.
+(defun my/switch-to-buffer-no-popup-a (fn &rest args)
+  "Call switch-buffer command FN with Doom's popup system neutralized.
+The target buffer displays in the current window rather than a popup
+side window, and any lingering `+popup-buffer-mode' is cleared from it
+afterwards.
+
+Also never land the buffer in a dedicated helper window (Doom popup
+windows, pilish's input window, which is soft-dedicated to 'side).
+When switching from one, first select the largest regular window so
+the chosen buffer gets a full window."
+  (unless (window-minibuffer-p)
+    (when (window-dedicated-p (selected-window))
+      (when-let* ((better
+                   (car (cl-sort
+                         (cl-remove-if
+                          (lambda (w) (or (window-dedicated-p w)
+                                          (window-minibuffer-p w)))
+                          (window-list (selected-frame)))
+                         #'> :key (lambda (w) (* (window-total-width w)
+                                                 (window-total-height w)))))))
+        (select-window better))))
+  (let (display-buffer-alist)
+    (apply fn args))
+  ;; Only demote buffers not actually sitting in a popup window (so popup
+  ;; restores/workspace loads are unaffected).
+  (when (and (bound-and-true-p +popup-buffer-mode)
+             (not (+popup-window-p)))
+    (+popup-buffer-mode -1)))
+
+;; NOT `(after! popup ...)': as noted above, the popup module never provides
+;; the `popup' feature in this Doom version, so that block never fires (only
+;; the unrelated MELPA `popup.el' package provides it).  config.el already
+;; loads after the popup module, so register the advice at top level.
+(when (modulep! :ui popup)
   (advice-add #'switch-to-buffer :around #'my/switch-to-buffer-no-popup-a))
 
-;; Full-window pickers for ALL file/buffer prompts.  Explicit entries for
-;; commands whose completion lacks a usable category (projectile, and the
-;; remapped switchers: SPC < actually runs `consult-buffer', SPC , runs
-;; `+vertico/switch-workspace-buffer'); category entries sweep up everything
-;; else -- every find-file variant, recent files, locate, ffap, TRAMP, and
-;; all buffer prompts.
+;; find-file / buffer-switch pickers as full windows (ivy-style), not the
+;; small minibuffer strip at the bottom.  vertico-multiform switches just
+;; these commands to vertico-buffer-mode, and the candidates buffer is
+;; displayed in the selected window; the prompt is drawn inside it
+;; (`vertico-buffer-hide-prompt' defaults to t).  Picking or aborting
+;; restores the window, then the chosen file/buffer takes it over.
+;;
+;; NOTE: the `switch-to-buffer'/`persp-switch-to-buffer' entries only apply
+;; when those commands run directly.  Doom's vertico module REMAPS them
+;; (SPC < actually runs `consult-buffer', SPC , runs
+;; `+vertico/switch-workspace-buffer'), so those real commands must be
+;; registered too.
 (after! vertico
+  ;; Multiform is a separate extension; loading Vertico alone doesn't define
+  ;; `vertico-multiform-commands' or enable per-command display modes.
+  (require 'vertico-multiform)
   (require 'vertico-buffer)
+  (vertico-multiform-mode +1)
   (setq vertico-buffer-display-action '(display-buffer-same-window))
   (dolist (cmd '(find-file projectile-find-file
                  switch-to-buffer persp-switch-to-buffer
@@ -395,65 +408,6 @@ trick as `+popup/raise'), and any lingering buffer-local
     (add-to-list 'vertico-multiform-commands (list cmd 'buffer)))
   (dolist (cat '(file buffer project-file))
     (add-to-list 'vertico-multiform-categories (list cat 'buffer))))
-;; associate .puml files with plantuml-mode
-(add-to-list 'auto-mode-alist '("\\.puml\\'" . plantuml-mode))
 
 ;; maximize emacs on startup
 (add-to-list 'initial-frame-alist '(fullscreen . maximized))
-
-;; ============================================================================
-;; yank-rich: multi-format yank — rich (RTF), plain (stripped)
-;; Visual select text, then `gy r` for rich or `gy p` for plain.
-;; Normal `y`/`Y` are undisturbed (raw markdown / default yank).
-;; ============================================================================
-(use-package! yank-rich
-  :load-path "~/.config/doom/site-lisp"
-  :commands (yank-rich yank-plain)
-  :init
-  ;; `gy` prefix with which-key labels; works as evil operators (visual + motions)
-  (map! :nv "gy" nil)  ; clear Doom's default gy (yank-unindented)
-  (map! :nv "gyr" #'yank-rich
-        :nv "gyp" #'yank-plain)
-  (which-key-add-key-based-replacements
-    "gy"  "yank-as…"
-    "gyr" "rich (RTF)"
-    "gyp" "plain (stripped)"))
-
-;; ============================================================================
-;; Sayre AI tooling (pilish frontend, table-pretty, pi backend toggles)
-;; now lives in its own repo: SayreBlades/sayre-ai-doom (private), pinned
-;; here as a site-lisp submodule.  It also loads the ai-harness overlay
-;; (~/.config/ai-harness/emacs-overlay.el) when present.
-;; ============================================================================
-(use-package! sayre-ai-doom
-  :load-path "site-lisp/sayre-ai-doom"
-  :demand t)
-
-;; ============================================================================
-;; vterm: SPC o T reuses an existing undisplayed vterm buffer
-;; ============================================================================
-;; Everything here is default Doom behavior, except: `+vterm/here' (SPC o T)
-;; normally spawns a brand-new vterm every time.  Instead, if a full (non-popup)
-;; vterm buffer already exists but isn't displayed in any window, switch to it.
-
-(defun my/vterm-here (&optional arg)
-  "Like `+vterm/here', but reuse an existing undisplayed vterm buffer.
-
-With no prefix ARG: if a vterm buffer (created by SPC o T, i.e. not a
-SPC o t popup) exists and no window is displaying it, switch to it in
-the current window.  Otherwise, exactly `+vterm/here' behavior."
-  (interactive "P")
-  (if-let* ((buf (and (not arg)
-                      (cl-loop for buf in (doom-buffers-in-mode 'vterm-mode)
-                               unless (string-prefix-p "*doom:" (buffer-name buf))
-                               unless (get-buffer-window-list buf nil t)
-                               return buf))))
-      ;; `display-buffer-alist' must be nil'd, else Doom's "^\*vterm" popup
-      ;; rule hijacks the buffer into a side window (same trick +vterm/here
-      ;; uses internally).
-      (let (display-buffer-alist)
-        (pop-to-buffer-same-window buf))
-    (call-interactively #'+vterm/here)))
-
-(map! :leader
-      :desc "Open vterm here (reuse if hidden)" "oT" #'my/vterm-here)
