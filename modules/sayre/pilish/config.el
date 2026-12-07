@@ -2,8 +2,9 @@
 ;;; modules/sayre/pilish/config.el -*- lexical-binding: t; -*-
 ;;; Complete Pilish block moved from the root config.el.  The old :load-path
 ;;; is replaced by the shared absolute source dir (shared.el + the evaluated
-;;; straight recipe in packages.el); all settings, the launch key, the raw-
-;;; markdown copy behavior, and all FOUR `add-hook' forms are unchanged.
+;;; straight recipe in packages.el); all settings, the raw-markdown copy
+;;; behavior, and all FOUR `add-hook' forms are unchanged.  The launch key
+;;; moved to the session browser (see the `pilish-browser' block below).
 
 (load! "shared")
 
@@ -16,9 +17,8 @@
   ;; Defer loading until the `pilish' command is invoked
   :commands (pilish)
   :init
-  ;; Bind SPC o p to launch the pi coding agent
-  (map! :leader
-        :desc "Pi coding agent" "o p" #'pilish)
+  ;; No leader key of its own: sessions start from the browser's New row
+  ;; (`o p' / `o P', then RET) or with M-x pilish.
   ;; Copy messages as raw markdown instead of rendered text
   (setq pilish-copy-raw-markdown t)
   ;; Start the input buffer in evil normal state
@@ -55,6 +55,34 @@
   (add-hook 'pilish-chat-mode-hook
             (lambda () (setq-local header-line-format
                                    '(:eval (pilish--header-line-string))))))
+
+;; ============================================================================
+;; pilish-browser.el - session browser for Pilish
+;; ============================================================================
+;; TEMPORARY EXCEPTION: the browser is still being developed in its own
+;; repository outside this configuration, so it is the one source loaded from
+;; a literal path instead of a straight recipe.  It is slated to merge into
+;; Pilish itself; when it does, delete this block and move the keys to
+;; `pilish' above, which needs no extra dependency.
+(use-package! pilish-browser
+  ;; Local development checkout (a deliberate :load-path; see above).
+  ;; Defer loading until `pilish-browser-live' or `pilish-browser-live-all'
+  ;; is invoked
+  :load-path "/Users/sayre/dev/pilish-browser"
+  :commands (pilish-browser-live pilish-browser-live-all)
+  :init
+  ;; Every launch starts from these four; the browser remembers nothing
+  ;; between launches.  `C-c C-t', `C-c C-s', `C-c C-a' and `C-c C-v' change
+  ;; them until the next launch.
+  (setq pilish-browser-default-layout 'active      ; active-first or tree
+        pilish-browser-default-sort 'recency        ; recency or status
+        pilish-browser-default-visibility 'all      ; all or attached-only
+        pilish-browser-default-follow-preview t)
+  ;; SPC o p lists the sessions started in the current buffer's folder; SPC o
+  ;; P lists every project's.  New sessions start in that folder.
+  (map! :leader
+        :desc "Pilish sessions (this folder)" "o p" #'pilish-browser-live
+        :desc "Pilish sessions (all projects)" "o P" #'pilish-browser-live-all))
 
 ;; Reload Pilish definitions from explicit development source files, in
 ;; dependency order (verified against the checkout's `require' graph; the

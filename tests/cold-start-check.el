@@ -27,9 +27,11 @@
   (cl-labels
       ((leaders ()
          (cl-assert (eq evil-state 'normal))
-         (dolist (test '(("o p" . pilish)
+         (dolist (test '(("o p" . pilish-browser-live)
                          ("t t" . my/table-pretty-toggle)
-                         ("o T" . my/vterm-here)))
+                         ("o T" . my/vterm-here)
+                         ;; Temporary local checkout; see the Pilish module.
+                         ("o P" . pilish-browser-live-all)))
            (cl-assert (eq (lookup-key doom-leader-map (kbd (car test))) (cdr test))
                       nil "Wrong direct leader: %S" test)
            (cl-assert (eq (key-binding (kbd (concat "SPC " (car test)))) (cdr test))
@@ -99,6 +101,13 @@
     (when (>= phase 4)
       (require 'pilish)
       (new-origin "pilish")
+      ;; The session browser is the one deliberate exception: a literal path,
+      ;; and source only.
+      (let ((file (locate-library "pilish-browser")))
+        (cl-assert (and file (string-suffix-p
+                              "/dev/pilish-browser/pilish-browser.el"
+                              file))
+                   nil "Browser origin: %s" file))
       (cl-assert (equal pilish-executable '("pi")))
       (cl-assert (eq pilish-project-trust-policy 'default))
       (cl-assert (eq pilish-evil-input-state 'normal))

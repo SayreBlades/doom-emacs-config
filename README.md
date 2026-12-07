@@ -79,6 +79,10 @@ installation is not the configuration directory's sibling `emacs/`.
 - **`SPC o p`**: Pilish. Default backend `("pi")`, initial trust policy `default`,
   normal-state input and chat-only display. `my/pilish-toggle-backend` retains the
   pi/omp policy transitions; prefix forces pi for new sessions.
+- **`SPC o P`**: Pilish session browser (`pilish-browser-live`): browse saved and
+  live sessions, resume, create and rename. A temporary development checkout
+  outside this configuration, loaded by literal path in the Pilish module until
+  it merges into Pilish; the key then moves to `SPC o p`'s package.
 - **`SPC o T`**: full-window vterm, reusing an existing hidden non-popup terminal.
   Prefix keeps Doom's original behavior. `SPC o t` keeps Doom's popup terminal.
 - **Shift-Return**: shared other-window link/file navigation, including in vterm.
