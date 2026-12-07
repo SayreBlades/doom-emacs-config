@@ -72,11 +72,13 @@
            '("pilish-core.el"
              "pilish-grammars.el"
              "pilish-ui.el"
+             "pilish-terminal-image.el" ; v3.5.0+, required by pilish-render
              "pilish-jsonl.el"
              "pilish-table.el"
              "pilish-conversations.el"
              "pilish-answer.el"
              "pilish-render.el"
+             "pilish-session.el" ; v3.5.0+, required by pilish.el
              "pilish-input.el"
              "pilish-menu.el"
              "pilish-browse.el"
